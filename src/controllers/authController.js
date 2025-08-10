@@ -118,7 +118,12 @@ const getProfile = asyncHandler(async (req, res) => {
         role: user.role,
         isActive: user.isActive,
         lastLogin: user.lastLogin,
-        createdAt: user.createdAt
+        createdAt: user.createdAt,
+        phoneNumber: user.phoneNumber ? {
+          countryCode: user.phoneNumber.countryCode,
+          number: user.phoneNumber.number,
+          isVerified: user.phoneNumber.isVerified
+        } : null
       }
     }
   });
@@ -295,6 +300,155 @@ const getUserStats = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Update phone number
+// @route   PUT /api/auth/phone
+// @access  Private
+const updatePhoneNumber = asyncHandler(async (req, res) => {
+  const { countryCode, number } = req.body;
+  
+  // Check if phone number already exists for another user
+  const existingUser = await User.findOne({
+    'phoneNumber.number': number,
+    'phoneNumber.countryCode': countryCode,
+    _id: { $ne: req.user._id }
+  });
+
+  if (existingUser) {
+    return res.status(400).json({
+      success: false,
+      message: 'Phone number is already registered with another account'
+    });
+  }
+
+  // Update phone number and reset verification
+  req.user.phoneNumber = {
+    countryCode,
+    number,
+    isVerified: false,
+    verificationCode: undefined,
+    verificationExpires: undefined
+  };
+
+  await req.user.save();
+
+  res.status(200).json({
+    success: true,
+    message: 'Phone number updated successfully. Please verify your number.',
+    data: {
+      phoneNumber: {
+        countryCode: req.user.phoneNumber.countryCode,
+        number: req.user.phoneNumber.number,
+        isVerified: req.user.phoneNumber.isVerified
+      }
+    }
+  });
+});
+
+// @desc    Send phone verification code
+// @route   POST /api/auth/phone/send-code
+// @access  Private
+const sendPhoneVerificationCode = asyncHandler(async (req, res) => {
+  if (!req.user.phoneNumber || !req.user.phoneNumber.number) {
+    return res.status(400).json({
+      success: false,
+      message: 'Phone number not found. Please add a phone number first.'
+    });
+  }
+
+  if (req.user.phoneNumber.isVerified) {
+    return res.status(400).json({
+      success: false,
+      message: 'Phone number is already verified'
+    });
+  }
+
+  // Generate 6-digit verification code
+  const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const verificationExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+  // Update user with verification code
+  req.user.phoneNumber.verificationCode = verificationCode;
+  req.user.phoneNumber.verificationExpires = verificationExpires;
+  await req.user.save();
+
+  // TODO: Integrate with SMS service (Twilio, AWS SNS, etc.)
+  // For now, we'll just return the code in development
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  
+  res.status(200).json({
+    success: true,
+    message: 'Verification code sent successfully',
+    data: {
+      phoneNumber: req.user.phoneNumber.number,
+      expiresIn: '10 minutes',
+      ...(isDevelopment && { verificationCode }) // Only show in development
+    }
+  });
+});
+
+// @desc    Verify phone number
+// @route   POST /api/auth/phone/verify
+// @access  Private
+const verifyPhoneNumber = asyncHandler(async (req, res) => {
+  const { code } = req.body;
+
+  if (!req.user.phoneNumber || !req.user.phoneNumber.number) {
+    return res.status(400).json({
+      success: false,
+      message: 'Phone number not found'
+    });
+  }
+
+  if (req.user.phoneNumber.isVerified) {
+    return res.status(400).json({
+      success: false,
+      message: 'Phone number is already verified'
+    });
+  }
+
+  // Fetch user with verification code explicitly selected
+  const user = await User.findById(req.user._id).select('+phoneNumber.verificationCode +phoneNumber.verificationExpires');
+
+  if (!user.phoneNumber.verificationCode) {
+    return res.status(400).json({
+      success: false,
+      message: 'No verification code found. Please request a new code.'
+    });
+  }
+
+  if (user.phoneNumber.verificationExpires < new Date()) {
+    return res.status(400).json({
+      success: false,
+      message: 'Verification code has expired. Please request a new code.'
+    });
+  }
+
+  if (user.phoneNumber.verificationCode !== code) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid verification code'
+    });
+  }
+
+  // Mark phone number as verified
+  user.phoneNumber.isVerified = true;
+  user.phoneNumber.verificationCode = undefined;
+  user.phoneNumber.verificationExpires = undefined;
+  await user.save();
+
+  res.status(200).json({
+    success: true,
+    message: 'Phone number verified successfully',
+    data: {
+      phoneNumber: {
+        countryCode: user.phoneNumber.countryCode,
+        number: user.phoneNumber.number,
+        isVerified: user.phoneNumber.isVerified
+      }
+    }
+  });
+});
+
 module.exports = {
   signup,
   signin,
@@ -302,6 +456,9 @@ module.exports = {
   updateProfile,
   changePassword,
   logout,
-  getUserStats
+  getUserStats,
+  updatePhoneNumber,
+  sendPhoneVerificationCode,
+  verifyPhoneNumber
 };
 

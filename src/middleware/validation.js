@@ -40,6 +40,16 @@ const schemas = {
     password: Joi.string().required()
   }),
 
+  // Phone number validation schemas
+  phoneNumberUpdate: Joi.object({
+    countryCode: Joi.string().pattern(/^\+[1-9]\d{0,4}$/).required(),
+    number: Joi.string().pattern(/^[\d\s\-\(\)]{7,15}$/).required()
+  }),
+
+  phoneVerification: Joi.object({
+    code: Joi.string().length(6).pattern(/^\d{6}$/).required()
+  }),
+
   // Property validation schemas
   propertySearch: Joi.object({
     location: Joi.string().trim().allow(''),
@@ -146,8 +156,17 @@ const schemas = {
 
 // Validate MongoDB ObjectId
 const validateObjectId = (req, res, next) => {
-  const { id } = req.params;
-  const { error } = schemas.objectId.validate(id);
+  // Check for common ID parameter names
+  const idParam = req.params.id || req.params.reservationId || req.params.propertyId || req.params.hostId;
+  
+  if (!idParam) {
+    return res.status(400).json({
+      success: false,
+      message: 'ID parameter not found'
+    });
+  }
+
+  const { error } = schemas.objectId.validate(idParam);
 
   if (error) {
     return res.status(400).json({

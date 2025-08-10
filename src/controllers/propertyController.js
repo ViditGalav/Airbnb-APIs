@@ -1,9 +1,7 @@
 const Property = require('../models/Property');
 const { asyncHandler } = require('../middleware/errorHandler');
 
-// @desc    Get all properties with search, filter, and pagination
-// @route   GET /api/properties
-// @access  Public
+// Get properties with search and filters
 const getProperties = asyncHandler(async (req, res) => {
   const {
     location,
@@ -123,9 +121,7 @@ const getProperties = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Get single property by ID
-// @route   GET /api/properties/:id
-// @access  Public
+// Get single property
 const getProperty = asyncHandler(async (req, res) => {
   const property = await Property.findById(req.params.id)
     .populate('host', 'name createdAt')
@@ -151,9 +147,7 @@ const getProperty = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Check property availability
-// @route   POST /api/properties/:id/availability
-// @access  Public
+// Check property availability
 const checkAvailability = asyncHandler(async (req, res) => {
   const { checkIn, checkOut, guests = 1 } = req.body;
   
@@ -222,9 +216,7 @@ const checkAvailability = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Calculate pricing for property
-// @route   POST /api/properties/:id/pricing
-// @access  Public
+// Calculate pricing
 const calculatePricing = asyncHandler(async (req, res) => {
   const { checkIn, checkOut, guests = 1 } = req.body;
   
@@ -385,6 +377,309 @@ const getPropertiesByHost = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Get property availability calendar
+// @route   GET /api/properties/:id/calendar
+// @access  Public
+const getPropertyCalendar = asyncHandler(async (req, res) => {
+  const { month, year } = req.query;
+  
+  // Validate month and year
+  const currentDate = new Date();
+  const requestedMonth = month ? parseInt(month) : currentDate.getMonth() + 1;
+  const requestedYear = year ? parseInt(year) : currentDate.getFullYear();
+  
+  if (requestedMonth < 1 || requestedMonth > 12) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid month. Must be between 1 and 12.'
+    });
+  }
+  
+  if (requestedYear < currentDate.getFullYear()) {
+    return res.status(400).json({
+      success: false,
+      message: 'Cannot view calendar for past years.'
+    });
+  }
+
+  // Find the property
+  const property = await Property.findById(req.params.id);
+  if (!property) {
+    return res.status(404).json({
+      success: false,
+      message: 'Property not found'
+    });
+  }
+
+  if (property.status !== 'active') {
+    return res.status(404).json({
+      success: false,
+      message: 'Property is not available'
+    });
+  }
+
+  // Calculate start and end of the month
+  const startOfMonth = new Date(requestedYear, requestedMonth - 1, 1);
+  const endOfMonth = new Date(requestedYear, requestedMonth, 0);
+  
+  // Get all reservations for this property in the requested month
+  const Reservation = require('../models/Reservation');
+  const reservations = await Reservation.find({
+    property: property._id,
+    status: { $in: ['confirmed', 'checked-in', 'checked-out'] },
+    $or: [
+      {
+        checkIn: { $lte: endOfMonth },
+        checkOut: { $gte: startOfMonth }
+      }
+    ]
+  }).select('checkIn checkOut status');
+
+  // Generate calendar data
+  const calendar = [];
+  const daysInMonth = endOfMonth.getDate();
+  
+  for (let day = 1; day <= daysInMonth; day++) {
+    const currentDate = new Date(requestedYear, requestedMonth - 1, day);
+    const isToday = currentDate.toDateString() === new Date().toDateString();
+    const isPast = currentDate < new Date().setHours(0, 0, 0, 0);
+    
+    // Check if this date is booked
+    const isBooked = reservations.some(reservation => {
+      const checkIn = new Date(reservation.checkIn);
+      const checkOut = new Date(reservation.checkOut);
+      return currentDate >= checkIn && currentDate < checkOut;
+    });
+
+    // Check if this date is available for booking
+    const isAvailable = !isPast && !isBooked;
+
+    calendar.push({
+      date: currentDate.toISOString().split('T')[0],
+      day: day,
+      isToday,
+      isPast,
+      isBooked,
+      isAvailable,
+      dayOfWeek: currentDate.getDay() // 0 = Sunday, 1 = Monday, etc.
+    });
+  }
+
+  // Get property availability rules
+  const availabilityRules = {
+    minStay: property.rules?.minStay || 1,
+    maxStay: property.rules?.maxStay || 30,
+    instantBook: property.rules?.instantBook || false,
+    checkInTime: property.rules?.checkIn || '15:00',
+    checkOutTime: property.rules?.checkOut || '11:00'
+  };
+
+  res.status(200).json({
+    success: true,
+    data: {
+      property: {
+        id: property._id,
+        title: property.title,
+        type: property.type
+      },
+      calendar: {
+        month: requestedMonth,
+        year: requestedYear,
+        days: calendar,
+        totalDays: daysInMonth
+      },
+      availabilityRules,
+      summary: {
+        availableDays: calendar.filter(day => day.isAvailable).length,
+        bookedDays: calendar.filter(day => day.isBooked).length,
+        pastDays: calendar.filter(day => day.isPast).length
+      }
+    }
+  });
+});
+
+// @desc    Add property to user's wishlist
+// @route   POST /api/properties/:id/save
+// @access  Private
+const addToWishlist = asyncHandler(async (req, res) => {
+  const propertyId = req.params.id;
+  
+  // Check if property exists
+  const property = await Property.findById(propertyId);
+  if (!property) {
+    return res.status(404).json({
+      success: false,
+      message: 'Property not found'
+    });
+  }
+
+  if (property.status !== 'active') {
+    return res.status(400).json({
+      success: false,
+      message: 'Property is not available'
+    });
+  }
+
+  // Add to wishlist
+  const added = await req.user.addToWishlist(propertyId);
+  
+  if (!added) {
+    return res.status(400).json({
+      success: false,
+      message: 'Property is already in your wishlist'
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: 'Property added to wishlist successfully',
+    data: {
+      propertyId,
+      addedAt: new Date()
+    }
+  });
+});
+
+// @desc    Remove property from user's wishlist
+// @route   DELETE /api/properties/:id/save
+// @access  Private
+const removeFromWishlist = asyncHandler(async (req, res) => {
+  const propertyId = req.params.id;
+  
+  // Check if property exists
+  const property = await Property.findById(propertyId);
+  if (!property) {
+    return res.status(404).json({
+      success: false,
+      message: 'Property not found'
+    });
+  }
+
+  // Remove from wishlist
+  const removed = await req.user.removeFromWishlist(propertyId);
+  
+  if (!removed) {
+    return res.status(400).json({
+      success: false,
+      message: 'Property is not in your wishlist'
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: 'Property removed from wishlist successfully',
+    data: {
+      propertyId
+    }
+  });
+});
+
+// @desc    Get user's saved properties (wishlist)
+// @route   GET /api/properties/saved
+// @access  Private
+const getSavedProperties = asyncHandler(async (req, res) => {
+  const { page = 1, limit = 20 } = req.query;
+  const skip = (page - 1) * limit;
+
+  try {
+    // Get user with populated wishlist
+    const user = await req.user.populate({
+      path: 'wishlist.property',
+      select: 'title description type location images pricing rating status host',
+      match: { status: 'active' }
+    });
+
+    // Filter out properties that are no longer active
+    const activeWishlistItems = user.wishlist.filter(item => item.property);
+    
+    // Apply pagination
+    const paginatedItems = activeWishlistItems.slice(skip, skip + parseInt(limit));
+    
+    // Populate host information for each property
+    const populatedItems = await Promise.all(
+      paginatedItems.map(async (item) => {
+        try {
+          // Validate the property ID format
+          if (!item.property._id || !/^[0-9a-fA-F]{24}$/.test(item.property._id.toString())) {
+            console.error('Invalid property ID format:', item.property._id);
+            return null;
+          }
+
+          const populatedProperty = await Property.findById(item.property._id)
+            .populate('host', 'name');
+          
+          if (!populatedProperty) {
+            console.error('Property not found:', item.property._id);
+            return null; // Skip if property doesn't exist
+          }
+          
+          return {
+            ...item.toObject(),
+            property: populatedProperty
+          };
+        } catch (error) {
+          console.error('Error populating property:', error);
+          return null; // Skip if there's an error
+        }
+      })
+    );
+
+    // Filter out null items
+    const validItems = populatedItems.filter(item => item !== null);
+
+    const total = activeWishlistItems.length;
+    const totalPages = Math.ceil(total / limit);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        properties: validItems,
+        pagination: {
+          current: Number(page),
+          total: totalPages,
+          hasNext: page < totalPages,
+          hasPrev: page > 1,
+          totalProperties: validItems.length,
+          totalResults: total
+        }
+      }
+    });
+  } catch (error) {
+    console.error('Error in getSavedProperties:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error retrieving saved properties'
+    });
+  }
+});
+
+// @desc    Check if property is in user's wishlist
+// @route   GET /api/properties/:id/saved
+// @access  Private
+const checkWishlistStatus = asyncHandler(async (req, res) => {
+  const propertyId = req.params.id;
+  
+  // Check if property exists
+  const property = await Property.findById(propertyId);
+  if (!property) {
+    return res.status(404).json({
+      success: false,
+      message: 'Property not found'
+    });
+  }
+
+  // Check if property is in wishlist
+  const isInWishlist = req.user.isInWishlist(propertyId);
+
+  res.status(200).json({
+    success: true,
+    data: {
+      propertyId,
+      isSaved: isInWishlist
+    }
+  });
+});
+
 module.exports = {
   getProperties,
   getProperty,
@@ -393,6 +688,11 @@ module.exports = {
   createProperty,
   updateProperty,
   deleteProperty,
-  getPropertiesByHost
+  getPropertiesByHost,
+  getPropertyCalendar,
+  addToWishlist,
+  removeFromWishlist,
+  getSavedProperties,
+  checkWishlistStatus
 };
 

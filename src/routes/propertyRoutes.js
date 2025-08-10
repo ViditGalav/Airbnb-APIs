@@ -7,11 +7,17 @@ const {
   createProperty,
   updateProperty,
   deleteProperty,
-  getPropertiesByHost
+  getPropertiesByHost,
+  getPropertyCalendar,
+  addToWishlist,
+  removeFromWishlist,
+  getSavedProperties,
+  checkWishlistStatus
 } = require('../controllers/propertyController');
 
 const { authenticate, authorize } = require('../middleware/auth');
 const { validate, validateQuery, validateObjectId, schemas } = require('../middleware/validation');
+const Joi = require('joi');
 
 const router = express.Router();
 
@@ -20,6 +26,14 @@ router.get(
   '/',
   validateQuery(schemas.propertySearch),
   getProperties
+);
+
+// Wishlist routes (require authentication) - must be before /:id routes
+router.get(
+  '/saved',
+  authenticate,
+  validateQuery(schemas.pagination),
+  getSavedProperties
 );
 
 router.get(
@@ -43,10 +57,41 @@ router.post(
 );
 
 router.get(
+  '/:id/calendar',
+  validateObjectId,
+  validateQuery(Joi.object({
+    month: Joi.number().integer().min(1).max(12),
+    year: Joi.number().integer().min(new Date().getFullYear())
+  })),
+  getPropertyCalendar
+);
+
+router.get(
   '/host/:hostId',
   validateObjectId,
   validateQuery(schemas.pagination),
   getPropertiesByHost
+);
+
+router.get(
+  '/:id/saved',
+  authenticate,
+  validateObjectId,
+  checkWishlistStatus
+);
+
+router.post(
+  '/:id/save',
+  authenticate,
+  validateObjectId,
+  addToWishlist
+);
+
+router.delete(
+  '/:id/save',
+  authenticate,
+  validateObjectId,
+  removeFromWishlist
 );
 
 // Protected routes (Host/Admin only)

@@ -95,6 +95,32 @@ const reservationSchema = new mongoose.Schema({
     enum: ['pending', 'paid', 'refunded', 'failed'],
     default: 'pending'
   },
+  paymentIntent: {
+    id: String,
+    amount: Number,
+    currency: String,
+    clientSecret: String,
+    status: {
+      type: String,
+      enum: ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing', 'requires_capture', 'canceled', 'succeeded'],
+      default: 'requires_payment_method'
+    },
+    created: Date,
+    metadata: {
+      reservationId: String,
+      propertyId: String,
+      guestId: String,
+      propertyTitle: String
+    }
+  },
+  paymentDetails: {
+    transactionId: String,
+    paymentMethod: String,
+    paidAt: Date,
+    receiptUrl: String,
+    failedAt: Date,
+    failureReason: String
+  },
   specialRequests: {
     type: String,
     maxlength: [500, 'Special requests cannot exceed 500 characters']

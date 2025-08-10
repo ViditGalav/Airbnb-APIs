@@ -6,7 +6,10 @@ const {
   updateProfile,
   changePassword,
   logout,
-  getUserStats
+  getUserStats,
+  updatePhoneNumber,
+  sendPhoneVerificationCode,
+  verifyPhoneNumber
 } = require('../controllers/authController');
 
 const { authenticate } = require('../middleware/auth');
@@ -42,6 +45,24 @@ router.put(
     newPassword: Joi.string().min(6).max(128).required()
   })),
   changePassword
+);
+
+// Phone number management routes
+router.put(
+  '/phone',
+  validate(schemas.phoneNumberUpdate),
+  updatePhoneNumber
+);
+
+router.post(
+  '/phone/send-code',
+  sendPhoneVerificationCode
+);
+
+router.post(
+  '/phone/verify',
+  validate(schemas.phoneVerification),
+  verifyPhoneNumber
 );
 
 module.exports = router;
